@@ -40,7 +40,7 @@ pre code { background: none; border: 0; padding: 0; font-size: 13px; }
 .nav-links { display: flex; gap: 18px; margin-left: auto; font-size: 14.5px; }
 .nav-links a { color: var(--text-2); } .nav-links a:hover { color: var(--text); text-decoration: none; }
 .nav-links a.active { color: var(--text); border-bottom: 2px solid var(--accent); padding-bottom: 2px; }
-@media (max-width: 640px) { .nav-links { gap: 12px; font-size: 13px; } .brand small { display: none; } }
+@media (max-width: 640px) { .nav-links { gap: 12px; font-size: 13px; overflow-x: auto; white-space: nowrap; scrollbar-width: none; min-width: 0; } .nav .wrap { gap: 14px; } .brand small { display: none; } }
 
 /* hero */
 .hero { padding-block: 84px 56px; display: grid; gap: 26px; }

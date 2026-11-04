@@ -1,5 +1,7 @@
 # Architecture
 
+An animated, step-by-step version of these diagrams, with real payloads from the conformance corpus, is on the website: [ContextPull architecture](https://mi2arun.github.io/contextpull/architecture.html).
+
 ## The shape in one picture
 
 ```mermaid

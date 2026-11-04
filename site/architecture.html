@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ContextPull architecture</title><meta name="description" content="Animated, step-by-step architecture of ContextPull: system layers, ingest, an MCP query walkthrough, search internals, the SQLite store and the ragbisect measurement loop.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap"><link rel="stylesheet" href="site.css">
+</head><body>
+<div class="nav"><div class="wrap"><a class="brand" href="index.html">ContextPull <small style="color:var(--muted);font-weight:500;font-size:13px"> · pull, don’t push</small></a><div class="nav-links"><a href="index.html">ContextPull</a><a href="demo.html">Demo</a><a href="architecture.html" class="active">Architecture</a><a href="docs/index.html">Docs</a><a href="blog/index.html">Blog</a><a href="ragbisect.html">ragbisect</a><a href="https://github.com/mi2arun/contextpull">GitHub</a></div></div></div>
+<style>
+/* Architecture page: the standalone diagram, mapped onto the site's tokens. */
+.ap {
+  --paper: var(--bg); --panel: var(--surface); --ink: var(--text); --a-muted: var(--text-2);
+  --wire: var(--line-strong); --a-line: var(--muted); --signal: var(--accent); --signal-wash: var(--accent-soft);
+  --contract: var(--push); --grid: color-mix(in srgb, var(--line) 60%, transparent);
+  --f-display: "Bricolage Grotesque", "IBM Plex Sans", sans-serif;
+  --f-body: "IBM Plex Sans", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  font-size: 15px; line-height: 1.5;
+}
+.ap code { background: none; border: 0; padding: 0; }
+.ap p { max-width: none; }
+.ap .drawing { background-color: var(--bg-2); }
+
+* { box-sizing: border-box; }
+.ap-wrap { grid-template-columns: minmax(0, 1fr); /* outer */ max-width: 1320px; margin: 0 auto; padding-block: 28px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 20px; }
+.ap header { display: grid; gap: 6px; }
+.eyebrow { font-family: var(--f-mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--a-muted); }
+.ap h1 { font-family: var(--f-display); font-stretch: 78%; font-weight: 800; font-size: clamp(30px, 5vw, 46px); line-height: 1.02; margin: 0; text-wrap: balance; letter-spacing: -.01em; }
+.lede { margin: 0; max-width: 68ch; color: var(--a-muted); }
+.lede code, .desc code, li code { font-family: var(--f-mono); font-size: .9em; color: var(--ink); }
+
+nav#tabs { display: flex; flex-wrap: wrap; gap: 0; border-bottom: 1px solid var(--wire); }
+nav#tabs a { font-family: var(--f-display); font-stretch: 85%; font-weight: 600; font-size: 15px; color: var(--a-muted); text-decoration: none; padding: 10px 14px 9px; border-bottom: 2px solid transparent; margin-bottom: -1px; display: flex; gap: 8px; align-items: baseline; }
+nav#tabs a span { font-family: var(--f-mono); font-weight: 400; font-size: 11px; color: var(--a-line); }
+nav#tabs a:hover { color: var(--ink); }
+nav#tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--signal); }
+nav#tabs a:focus-visible, button:focus-visible, .steps button:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start; }
+@media (max-width: 980px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.sheet { background: var(--panel); border: 1px solid var(--wire); min-width: 0; }
+.sheet-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--wire); font-family: var(--f-mono); font-size: 12px; color: var(--a-muted); }
+.drawing { overflow-x: auto; background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px); background-size: 24px 24px; }
+.drawing svg { display: block; width: 100%; min-width: 760px; height: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--wire); font-size: 12px; color: var(--a-muted); }
+.legend i { display: inline-block; width: 26px; height: 0; vertical-align: middle; margin-right: 6px; border-top: 2px solid var(--wire); }
+.legend i.on { border-top-color: var(--signal); }
+.legend i.ct { border-top: 2px dashed var(--contract); }
+.legend i.dot { width: 10px; height: 10px; border: 0; border-radius: 50%; background: var(--signal); }
+
+.ap aside { display: grid; gap: 14px; min-width: 0; }
+.ap-card { background: var(--panel); border: 1px solid var(--wire); padding: 16px; display: grid; gap: 10px; min-width: 0; }
+.counter { font-family: var(--f-mono); font-size: 12px; color: var(--a-muted); font-variant-numeric: tabular-nums; }
+.ap-card h2 { margin: 0; font-family: var(--f-display); font-stretch: 85%; font-weight: 700; font-size: 22px; line-height: 1.15; text-wrap: balance; }
+.desc { margin: 0; }
+#payloadWrap[hidden] { display: none; }
+#payloadWrap { min-width: 0; display: grid; gap: 6px; }
+pre.payload { margin: 0; font-family: var(--f-mono); font-size: 12px; line-height: 1.5; background: var(--paper); border: 1px solid var(--wire); padding: 10px 12px; overflow-x: auto; white-space: pre; color: var(--ink); max-height: 260px; }
+.payload-label { font-family: var(--f-mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--a-muted); }
+.controls { display: flex; gap: 8px; flex-wrap: wrap; }
+.ap button { font-family: var(--f-body); font-size: 14px; font-weight: 500; color: var(--ink); background: var(--panel); border: 1px solid var(--a-line); padding: 7px 12px; cursor: pointer; }
+.ap button:hover { border-color: var(--ink); }
+.ap button.primary { background: var(--ink); color: var(--panel); border-color: var(--ink); min-width: 84px; }
+ol.ap-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; counter-reset: s; }
+ol.ap-steps li { counter-increment: s; }
+ol.ap-steps button { width: 100%; text-align: left; border: 0; border-left: 2px solid transparent; background: transparent; padding: 6px 8px; display: grid; grid-template-columns: 28px 1fr; gap: 4px; font-size: 13.5px; color: var(--a-muted); }
+ol.ap-steps button::before { content: counter(s, decimal-leading-zero); font-family: var(--f-mono); font-size: 11px; padding-top: 2px; color: var(--a-line); }
+ol.ap-steps button:hover { color: var(--ink); }
+ol.ap-steps button[aria-current="step"] { color: var(--ink); border-left-color: var(--signal); background: var(--signal-wash); }
+ol.ap-steps button[aria-current="step"]::before { color: var(--signal); }
+.foot { font-size: 12.5px; color: var(--a-muted); max-width: 90ch; }
+
+/* SVG parts */
+svg text { font-family: var(--f-body); fill: var(--ink); }
+svg .t { font-family: var(--f-display); font-stretch: 85%; font-weight: 700; font-size: 15px; }
+svg .l { font-size: 12px; fill: var(--a-muted); }
+svg .m { font-family: var(--f-mono); font-size: 11.5px; fill: var(--a-muted); }
+svg .fl { font-family: var(--f-mono); font-size: 11px; fill: var(--a-muted); }
+svg .node rect.box { fill: var(--panel); stroke: var(--a-line); stroke-width: 1.2; transition: fill .35s, stroke .35s; }
+svg .node.dashed rect.box { stroke-dasharray: 5 4; stroke: var(--contract); }
+svg .node .cap { stroke: var(--a-line); stroke-width: 1; }
+svg .node .hd { fill: var(--grid); }
+svg .node.on rect.box { stroke: var(--signal); stroke-width: 2; fill: var(--signal-wash); }
+svg .node.on .hd { fill: transparent; }
+svg .node.on .t { fill: var(--signal); }
+svg .node.on .l, svg .node.on .m { fill: var(--ink); }
+svg path.flow { fill: none; stroke: var(--wire); stroke-width: 1.6; transition: stroke .35s; }
+svg path.flow.ct { stroke: var(--contract); stroke-dasharray: 5 4; opacity: .7; }
+svg path.flow.on { stroke: var(--signal); stroke-width: 2.2; stroke-dasharray: 7 6; animation: march 0.9s linear infinite; opacity: 1; }
+svg .flowlabel.on { fill: var(--signal); }
+svg .life { stroke: var(--wire); stroke-dasharray: 3 5; stroke-width: 1.2; }
+svg .msg line { stroke: var(--wire); stroke-width: 1.5; }
+svg .msg.ret line { stroke-dasharray: 5 4; }
+svg .msg text { font-family: var(--f-mono); font-size: 11.5px; fill: var(--a-muted); }
+svg .msg.on line { stroke: var(--signal); stroke-width: 2.2; }
+svg .msg.on text { fill: var(--ink); font-weight: 500; }
+svg .msg.done line { stroke: var(--a-line); }
+svg .msg.done text { fill: var(--ink); }
+svg .ah { fill: var(--wire); }
+svg .msg.on .ah { fill: var(--signal); }
+svg .msg.done .ah { fill: var(--a-line); }
+svg .packet { fill: var(--signal); }
+svg .actor rect { fill: var(--ink); }
+svg .actor text { fill: var(--panel); font-family: var(--f-display); font-stretch: 85%; font-weight: 700; font-size: 14px; }
+@keyframes march { to { stroke-dashoffset: -13; } }
+@media (prefers-reduced-motion: reduce) {
+  svg path.flow.on { animation: none; stroke-dasharray: none; }
+  svg .node rect.box, svg path.flow { transition: none; }
+}
+</style>
+
+<div class="ap"><div class="ap-wrap">
+  <header>
+    <div class="eyebrow">contextpull 0.2.1 · ragbisect 0.2.0 · system design</div>
+    <h1>ContextPull Architecture</h1>
+    <p class="lede">How a folder of documents becomes one SQLite file, five read-only tools, and a model that pulls exact sections on demand. Each view plays through its steps; pick a step to stop on it. Paths, ids and payloads come from the repository and its conformance corpus.</p>
+  </header>
+
+  <nav id="tabs" aria-label="Views"></nav>
+
+  <div class="stage">
+    <div class="sheet" role="region" aria-label="Diagram">
+      <div class="sheet-head"><span id="sheetTitle"></span><span id="sheetRef"></span></div>
+      <div class="drawing" id="drawing"></div>
+      <div class="legend">
+        <span><i></i>data path</span>
+        <span><i class="on"></i>active step</span>
+        <span><i class="dot"></i>data in motion</span>
+        <span><i class="ct"></i>shared contract (schema, file format)</span>
+      </div>
+    </div>
+    <aside>
+      <div class="ap-card" aria-live="polite">
+        <div class="counter" id="counter"></div>
+        <h2 id="stepTitle"></h2>
+        <p class="desc" id="stepDesc"></p>
+        <div id="payloadWrap" hidden>
+          <div class="payload-label" id="payloadLabel">payload</div>
+          <pre class="payload" id="payload"></pre>
+        </div>
+        <div class="controls">
+          <button id="prev" type="button" aria-label="Previous step">◀ Prev</button>
+          <button id="play" type="button" class="primary">Pause</button>
+          <button id="next" type="button" aria-label="Next step">Next ▶</button>
+        </div>
+      </div>
+      <div class="ap-card">
+        <ol class="ap-steps" id="steps"></ol>
+      </div>
+    </aside>
+  </div>
+  <p class="foot">Numbers in the measurement view are the published uv-docs results from <code>docs/testing.md</code> (2026-09-14). The query walkthrough uses the conformance fixture corpus: <code>conformance/corpus/policies/</code>.</p>
+</div></div>
+
+<script>
+(() => {
+const NS = "http://www.w3.org/2000/svg";
+
+// ----------------------------------------------------------------------------- views
+const VIEWS = [
+{
+  key: "overview", name: "System", ref: "docs/architecture.md", vb: [1100, 550],
+  nodes: [
+    { id: "corpus", x: 20, y: 70, w: 150, h: 170, t: "Corpus", l: [".md  .txt", ".docx .xlsx .pptx", ".pdf  (pdf extra)", ".contextpullignore"], mono: true },
+    { id: "ingest", x: 220, y: 70, w: 170, h: 170, t: "ingest", l: ["parse → blocks", "sectionize", "sha256 per document", "skip if unchanged", "summaries · vectors"] },
+    { id: "store", x: 440, y: 50, w: 200, h: 210, t: "store.sqlite", db: true, l: ["documents", "sections", "sections_fts  FTS5", "embeddings  optional", "summary_cache", "meta · index_text"], mono: true },
+    { id: "ops", x: 690, y: 70, w: 160, h: 170, t: "ops", l: ["index(prefix)", "search(query, in)", "read(id, context)", "grep(pattern)", "neighbours(id)"], mono: true },
+    { id: "tools", x: 690, y: 272, w: 160, h: 50, t: "tools.json", l: ["one schema, all surfaces"], dashed: true },
+    { id: "cli", x: 900, y: 40, w: 180, h: 56, t: "CLI", l: ["ingest · search · serve"] },
+    { id: "lib", x: 900, y: 108, w: 180, h: 56, t: "Python library", l: ["Store.open · Ops(store)"] },
+    { id: "mcp", x: 900, y: 176, w: 180, h: 84, t: "MCP server", l: ["stdio · HTTP at /mcp", "index in instructions", "contextpull[mcp]"] },
+    { id: "hosts", x: 900, y: 330, w: 180, h: 110, t: "Hosts", l: ["Claude Code", "other MCP hosts", "custom API loops"] },
+    { id: "ts", x: 440, y: 330, w: 98, h: 70, t: "TS SDK", l: ["npm package", "reader+server"] },
+    { id: "go", x: 545, y: 330, w: 98, h: 70, t: "Go SDK", l: ["static binary", "no cgo"] },
+    { id: "conf", x: 440, y: 422, w: 203, h: 52, t: "conformance/", l: ["23 store + 27 scenario cases"], dashed: true },
+    { id: "rb", x: 20, y: 330, w: 370, h: 150, t: "ragbisect", l: ["separate package, no dependency on contextpull", "export-chunks → questions.jsonl, five shapes", "adapters: ApiLoop · ClaudeCode · bm25 · hybrid", "recall@k · NDCG given a hit · faithfulness"] },
+  ],
+  flows: [
+    { id: "f1", d: "M170,155 H220" },
+    { id: "f2", d: "M390,155 H440" },
+    { id: "f3", d: "M640,155 H690", label: "read-only", lx: 665, ly: 145 },
+    { id: "f4", d: "M850,110 C875,110 875,68 900,68" },
+    { id: "f5", d: "M850,138 L900,136" },
+    { id: "f6", d: "M850,170 C875,170 875,218 900,218" },
+    { id: "ft", d: "M850,297 C885,297 885,250 900,250", ct: true },
+    { id: "f7", d: "M990,260 V330", label: "MCP", lx: 1000, ly: 300, anchor: "start" },
+    { id: "f8a", d: "M489,260 V330" },
+    { id: "f8b", d: "M594,260 V330" },
+    { id: "f9", d: "M643,365 H900", label: "same five tools over MCP", lx: 771, ly: 357 },
+    { id: "fc1", d: "M489,400 V422", ct: true },
+    { id: "fc2", d: "M594,400 V422", ct: true },
+    { id: "f10", d: "M440,240 C380,240 330,280 300,330", label: "export-chunks", lx: 352, ly: 268, anchor: "end" },
+    { id: "f11", d: "M390,505 H1000 V440", label: "drives the same tools (API loop, claude -p)", lx: 695, ly: 497 },
+  ],
+  steps: [
+    { on: ["corpus", "ingest"], flows: ["f1"], t: "Files in", d: "<code>ingest</code> walks the corpus root, honours <code>.contextpullignore</code>, and parses Markdown, text, Office files and (with the pdf extra) PDF into one block stream: headings, paragraphs, tables and code." },
+    { on: ["ingest", "store"], flows: ["f2"], t: "One SQLite file", d: "Each changed document is replaced in one transaction: sections, FTS5 rows, optional vectors and a summary. Files are hashed with sha256, so a re-ingest with no changes writes nothing and produces byte-identical index text." },
+    { on: ["store", "ops"], flows: ["f3"], t: "Five read-only operations", d: "At query time the store is opened read-only and the operations are plain functions over it. Nothing at query time calls an LLM: the host's model is the only model in the loop." },
+    { on: ["ops", "cli", "lib", "mcp", "tools"], flows: ["f4", "f5", "f6", "ft"], t: "Three surfaces, one schema", d: "The CLI, the Python library and the MCP server call the same <code>Ops</code>. Tool names, descriptions and JSON schemas are defined once in <code>tools.py</code> and exported as <code>tools.json</code> for other languages." },
+    { on: ["mcp", "hosts"], flows: ["f7"], t: "The index lives in context", d: "On <code>initialize</code> the server returns the index (≤ 3,000 tokens) as its instructions, so the table of contents is always in the model's context. Everything else is pulled with search, read, grep and neighbours." },
+    { on: ["store", "ts", "go", "conf", "hosts"], flows: ["f8a", "f8b", "f9", "fc1", "fc2"], t: "The store file is the contract", d: "TypeScript and Go open the same SQLite file with no Python at query time and serve the same five tools. Both pass the conformance suites and return identical results over MCP. Ingest stays in Python." },
+    { on: ["store", "rb", "hosts"], flows: ["f10", "f11"], t: "Measured from outside", d: "ragbisect builds its eval set from <code>export-chunks</code>, so gold ids are ContextPull section ids. It drives the same tools through a direct API loop or Claude Code headless, scored next to bm25, dense and hybrid." },
+  ],
+},
+{
+  key: "ingest", name: "Ingest", ref: "src/contextpull/ingest.py · section.py", vb: [1100, 530],
+  nodes: [
+    { id: "i1", x: 20, y: 60, w: 180, h: 120, t: "1 · discover", l: ["walk corpus root", ".contextpullignore", "suffix → parser"] },
+    { id: "i2", x: 240, y: 60, w: 180, h: 120, t: "2 · hash", l: ["sha256(file bytes)", "unchanged → skip", "removed → delete rows"] },
+    { id: "i3", x: 460, y: 60, w: 180, h: 120, t: "3 · parse", l: ["→ block stream", "heading · paragraph", "table · code"] },
+    { id: "i4", x: 680, y: 60, w: 180, h: 120, t: "4 · sectionize", l: ["≤ 2,000 chars each", "tables split by rows,", "header on every part", "code never split"] },
+    { id: "i5", x: 900, y: 60, w: 180, h: 120, t: "5 · write", l: ["one transaction / doc", "ids path.md#n", "prev_id · next_id", "content hash"] },
+    { id: "i6", x: 20, y: 300, w: 180, h: 120, t: "6 · FTS5 rows", l: ["strip -_. at token edges", "--no-cache → no-cache", "TX-4419, 3.12 stay whole"] },
+    { id: "i7", x: 240, y: 300, w: 180, h: 120, t: "7 · summaries", l: ["offline: title + first", "sentence, or an LLM", "cached by sha256"] },
+    { id: "i8", x: 460, y: 300, w: 180, h: 120, t: "8 · embeddings", l: ["only with --embed-model", "float32 BLOB / section", "enables mode=hybrid"] },
+    { id: "i9", x: 680, y: 300, w: 180, h: 120, t: "9 · index", l: ["flat → compact →", "hierarchical", "≤ 3,000 tokens"] },
+    { id: "i10", x: 900, y: 300, w: 180, h: 120, t: "10 · meta", l: ["corpus_fingerprint", "index_text", "settings used"], mono: true },
+    { id: "ex", x: 20, y: 452, w: 1060, h: 58, t: "a section row", l: ["policies/policy-2025.md#2 · \"Refund Policy 2025 > Refund window\" · kind prose · prev #1 · next #3"], mono: true, dashed: true },
+  ],
+  flows: [
+    { id: "c1", d: "M200,120 H240" }, { id: "c2", d: "M420,120 H460" }, { id: "c3", d: "M640,120 H680" }, { id: "c4", d: "M860,120 H900" },
+    { id: "c5", d: "M990,180 V240 H110 V300", label: "changed documents only", lx: 550, ly: 232 },
+    { id: "c6", d: "M200,360 H240" }, { id: "c7", d: "M420,360 H460" }, { id: "c8", d: "M640,360 H680" }, { id: "c9", d: "M860,360 H900" },
+    { id: "cx", d: "M990,180 C1060,200 1060,430 990,452", ct: true },
+  ],
+  steps: [
+    { on: ["i1"], flows: [], t: "Discover", d: "Every file under the corpus root whose suffix has a parser, minus anything matched by <code>.contextpullignore</code>. Paths are stored relative to the root, never absolute." },
+    { on: ["i1", "i2"], flows: ["c1"], t: "Hash and skip", d: "sha256 of the file bytes is compared with <code>documents.sha256</code>. Unchanged files are skipped; files that disappeared have their sections and FTS rows deleted. This is why a no-change re-ingest writes nothing." },
+    { on: ["i2", "i3"], flows: ["c2"], t: "Parse to blocks", d: "Markdown, text, docx, xlsx and pptx use the standard library only. Excel sheets become pipe tables, slides become sections, and PDF headings are inferred from font size. Every parser emits the same four block kinds." },
+    { on: ["i3", "i4"], flows: ["c3"], t: "Heading-aware sections", d: "Blocks are packed under their heading path up to 2,000 characters. A table over the limit is split by rows and each part repeats the header row; a code block is never split." },
+    { on: ["i4", "i5", "ex"], flows: ["c4", "cx"], t: "Stable ids, one transaction", d: "Ids are <code>path#ordinal</code>, so the model can cite them and an SDK can reproduce them. Each section links to its neighbours through <code>prev_id</code> and <code>next_id</code>, which is how neighbours() finds a table's header." },
+    { on: ["i5", "i6"], flows: ["c5"], t: "Identifier-safe full-text rows", d: "FTS5 uses the unicode61 tokenizer with <code>-_.</code> as token characters. Runs of those characters at a token's edges are stripped first, so flags and sentence-final words stay searchable while <code>TX-4419</code> and <code>tool.uv.sources</code> stay whole." },
+    { on: ["i6", "i7"], flows: ["c6"], t: "One-line summaries", d: "Offline by default (first heading plus first sentence). With <code>--summarizer openai:gpt-5.4-mini</code> the model writes them, with reasoning off, cached in <code>summary_cache</code> by document hash, so a re-run costs nothing." },
+    { on: ["i7", "i8"], flows: ["c7"], t: "Optional vectors", d: "With <code>--embed-model</code>, each missing section gets an embedding stored as a float32 blob. Without it the store is lexical only, and hybrid search falls back with a hint." },
+    { on: ["i8", "i9"], flows: ["c8"], t: "Fit the index to a budget", d: "The table of contents tries flat (path, summary, section count), then compact, then a per-directory listing, and finally truncates with a pointer to <code>index(prefix)</code>. The budget is always honoured." },
+    { on: ["i9", "i10"], flows: ["c9"], t: "Record what was built", d: "<code>meta</code> stores the index text, its mode and token count, the corpus fingerprint and the settings used. ragbisect and the eval cache key on the fingerprint, so results are tied to an exact corpus." },
+  ],
+},
+{
+  key: "query", name: "Query", ref: "a comparison question · conformance corpus", vb: [1100, 640], seq: true,
+  actors: [ { id: "model", x: 120, t: "Model" }, { id: "host", x: 400, t: "Host · Claude Code" }, { id: "server", x: 680, t: "ContextPull server" }, { id: "db", x: 960, t: "store.sqlite" } ],
+  msgs: [
+    { f: "host", to: "server", y: 112, l: "initialize" },
+    { f: "server", to: "host", y: 152, l: "instructions: index ≤ 3,000 tok", ret: true },
+    { f: "host", to: "model", y: 192, l: "system prompt includes index" },
+    { f: "model", to: "host", y: 232, l: "search(\"refund window\", in=[…])" },
+    { f: "host", to: "server", y: 272, l: "tools/call search" },
+    { f: "server", to: "db", y: 312, l: "FTS5 MATCH · bm25 · glob" },
+    { f: "db", to: "server", y: 352, l: "ids · headings · snippets", ret: true },
+    { f: "server", to: "model", y: 392, l: "hits: pointers, never bodies", ret: true },
+    { f: "model", to: "server", y: 432, l: "read(\"policies/policy-2024.md#2\")" },
+    { f: "server", to: "db", y: 472, l: "SELECT section by id" },
+    { f: "server", to: "model", y: 512, l: "verbatim text · heading path · prev/next", ret: true },
+    { f: "model", to: "server", y: 552, l: "read(\"policies/policy-2025.md#2\")" },
+    { f: "model", to: "host", y: 600, l: "answer + [ids]" },
+  ],
+  steps: [
+    { t: "Connect", d: "The host starts the server over stdio (<code>contextpull serve ./docs</code>) or connects to <code>/mcp</code> over HTTP. A directory argument is ingested first; a store file is served as is.", pl: "initialize (abridged)", p: `{"jsonrpc": "2.0", "id": 1, "method": "initialize",
+ "params": {"protocolVersion": "…", "clientInfo": {"name": "claude-code"}}}` },
+    { t: "The index rides in the instructions", d: "The server answers with <code>PREAMBLE + index_text</code>. The index is also available as the <code>contextpull://index</code> resource and through the index tool.", pl: "instructions (abridged)", p: `ContextPull index · 7 documents · 27 sections · flat
+Search returns ids and snippets only; read what you need,
+then answer with [ids].
+
+errors.md                Transaction error reference  (4)
+policies/policy-2024.md  Refund Policy 2024 · …       (3)
+policies/policy-2025.md  Refund Policy 2025 · …       (3)` },
+    { t: "Always in context", d: "The host puts the server instructions into the model's system prompt. The model now knows which documents exist and what each covers, without having seen any body text." },
+    { t: "The model asks for pointers", d: "For a comparison it scopes the search to the two documents from the index using <code>in=</code>. Search accepts paths or globs.", pl: "tool call", p: `{"name": "search", "arguments": {
+  "query": "refund window",
+  "in": ["policies/policy-2024.md", "policies/policy-2025.md"]}}` },
+    { t: "Host forwards the call", d: "A plain MCP <code>tools/call</code>. Arguments are validated against the shared schema; a bad argument comes back as a tool error with a suggestion, never a crash." },
+    { t: "Lexical match in SQLite", d: "Up to three passes (exact phrase, all words, any word) against <code>sections_fts</code>, ranked by bm25 with the heading weighted 2× the text, filtered by path glob.", pl: "SQL (pass 1)", p: `SELECT f.id, d.path, s.heading_path, s.kind,
+       snippet(sections_fts, 2, '**', '**', '…', 20),
+       bm25(sections_fts, 0.0, 2.0, 1.0) AS rank
+FROM sections_fts f JOIN sections s … JOIN documents d …
+WHERE sections_fts MATCH '"refund window"'
+  AND (d.path GLOB ? OR d.path GLOB ?)
+ORDER BY rank, f.id LIMIT 10` },
+    { t: "Ids, not bodies", d: "Each hit is a section id, its heading path, a 20-token snippet with the match in bold, a score and the section kind." },
+    { t: "The model sees pointers", d: "This is the step issue #1 measures: the snippet can be enough to answer from, so the model may skip the read. Result from the real fixture:", pl: "result", p: `{"hits": [
+  {"id": "policies/policy-2024.md#2",
+   "heading_path": "Refund Policy 2024 > Refund window",
+   "snippet": "## **Refund window** Customers may request a full
+               refund within 30 days of delivery …",
+   "score": 2.58, "kind": "prose"},
+  {"id": "policies/policy-2025.md#2",
+   "heading_path": "Refund Policy 2025 > Refund window",
+   "snippet": "… a full refund within 14 days of delivery From
+               day 15 to day 30 a…", "score": 2.3, "kind": "prose"}],
+ "mode": "lexical", "hint": null}` },
+    { t: "Pull the exact section", d: "The model reads the 2024 section by id. The call goes through the host like every other call; the arrow is drawn straight through for space.", pl: "tool call", p: `{"name": "read", "arguments": {"id": "policies/policy-2024.md#2"}}` },
+    { t: "One row by primary key", d: "<code>read</code> is a primary-key lookup. With <code>context=n</code> it also returns n neighbours each side; for a split table part it prepends the header row." },
+    { t: "Verbatim, with neighbours", d: "The text is returned exactly as ingested, never paraphrased, with the ids of the sections before and after.", pl: "result", p: `{"id": "policies/policy-2025.md#2",
+ "heading_path": "Refund Policy 2025 > Refund window",
+ "kind": "prose",
+ "text": "## Refund window\\n\\nCustomers may request a full refund
+   within 14 days of delivery. From day 15 to day 30 a store
+   credit is issued instead. After 30 days no refund or
+   credit is available.",
+ "prev_id": "policies/policy-2025.md#1",
+ "next_id": "policies/policy-2025.md#3"}` },
+    { t: "Second read", d: "Same call for the 2025 section. Each read is a few hundred tokens instead of a top-k dump of both documents." },
+    { t: "Cited answer", d: "The answer cites the section ids it read, which a reader can open with <code>contextpull read</code>. In the September acceptance run this took 7 turns and cost $0.33 through Claude Code.", pl: "answer (illustrative)", p: `The refund window shrank from 30 days (2024) to 14 days (2025);
+from day 15 to day 30 the 2025 policy gives store credit instead.
+[policies/policy-2024.md#2] [policies/policy-2025.md#2]` },
+  ],
+},
+{
+  key: "search", name: "Search", ref: "Ops.search · Ops._fuse", vb: [1100, 560],
+  nodes: [
+    { id: "q", x: 20, y: 40, w: 220, h: 62, t: "query", l: ["\"refund window\"  limit=10"], mono: true },
+    { id: "tok", x: 20, y: 140, w: 220, h: 118, t: "tokenize", l: ["lowercase", "strip -_. at token edges", "[^\\W_][\\w.\\-]*", "nothing left → hint"], mono: true },
+    { id: "p1", x: 300, y: 40, w: 270, h: 84, t: "pass 1 · exact phrase", l: ["\"refund window\"", "only with ≥ 2 tokens"], mono: true },
+    { id: "p2", x: 300, y: 158, w: 270, h: 84, t: "pass 2 · all words", l: ["\"refund\" AND \"window\"", "runs while hits < limit"], mono: true },
+    { id: "p3", x: 300, y: 276, w: 270, h: 84, t: "pass 3 · any word", l: ["\"refund\" OR \"window\"", "runs while hits < limit"], mono: true },
+    { id: "hits", x: 630, y: 140, w: 220, h: 134, t: "rank + snippet", l: ["bm25(0.0, 2.0, 1.0)", "id · heading · text", "ties by id, dedupe", "snippet: 20 tokens", "match wrapped in **"], mono: true },
+    { id: "dense", x: 300, y: 400, w: 270, h: 84, t: "dense  (mode=hybrid)", l: ["embed query · dot product", "top max(4·limit, 20)"], mono: true },
+    { id: "rrf", x: 630, y: 400, w: 220, h: 84, t: "reciprocal rank fusion", l: ["Σ 1 / (60 + rank + 1)", "in= filter applied"], mono: true },
+    { id: "res", x: 900, y: 230, w: 180, h: 110, t: "SearchResult", l: ["hits[]", "mode", "hint"], mono: true },
+    { id: "s1", x: 20, y: 506, w: 220, h: 40, t: "snippet=default · 20", l: [] , dashed: true },
+    { id: "s2", x: 260, y: 506, w: 220, h: 40, t: "snippet=short · 8", l: [], dashed: true },
+    { id: "s3", x: 500, y: 506, w: 260, h: 40, t: "snippet=none · heading only", l: [], dashed: true },
+  ],
+  flows: [
+    { id: "a", d: "M130,102 V140" },
+    { id: "b", d: "M240,175 C270,175 270,82 300,82" },
+    { id: "b2", d: "M435,124 V158", label: "< limit", lx: 445, ly: 145, anchor: "start" },
+    { id: "b3", d: "M435,242 V276", label: "< limit", lx: 445, ly: 263, anchor: "start" },
+    { id: "h1", d: "M570,82 C605,82 600,180 630,180" },
+    { id: "h2", d: "M570,200 H630" },
+    { id: "h3", d: "M570,318 C605,318 600,240 630,240" },
+    { id: "r1", d: "M850,207 C880,207 870,285 900,285" },
+    { id: "d1", d: "M130,258 V442 H300", label: "mode=hybrid", lx: 140, ly: 430, anchor: "start" },
+    { id: "d2", d: "M740,274 V400", label: "lexical ranks", lx: 750, ly: 345, anchor: "start" },
+    { id: "d3", d: "M570,442 H630" },
+    { id: "r2", d: "M850,442 H990 V340" },
+  ],
+  steps: [
+    { on: ["q", "tok"], flows: ["a"], t: "Tokenise like the index", d: "The query goes through the same normalisation as the FTS columns, then the token regex. Each token is quoted for MATCH, so punctuation in the query can never become FTS syntax." },
+    { on: ["tok", "p1"], flows: ["b"], t: "Exact phrase first", d: "With two or more tokens the first pass asks for the phrase. Most identifier and heading lookups end here." },
+    { on: ["p1", "p2"], flows: ["b2"], t: "Then all words", d: "If the phrase pass found fewer hits than <code>limit</code>, an AND query adds sections containing every word in any order. Ids already seen are skipped." },
+    { on: ["p2", "p3"], flows: ["b3"], t: "Then any word", d: "An OR query fills the remaining slots. Earlier, stricter passes always rank above later ones." },
+    { on: ["p1", "p2", "p3", "hits"], flows: ["h1", "h2", "h3"], t: "Rank and snippet", d: "Within a pass, bm25 weights the heading path 2× and the text 1×; ties break on id so results are deterministic across Python, TypeScript and Go. Short sections that mention a term can outrank its definition (issue #2)." },
+    { on: ["tok", "dense", "hits", "rrf"], flows: ["d1", "d2", "d3"], t: "Hybrid, when vectors exist", d: "<code>mode=hybrid</code> embeds the query, scores every stored vector by dot product, and fuses that ranking with the lexical one by reciprocal rank (k = 60). With no vectors in the store it runs lexical and says so in <code>hint</code>." },
+    { on: ["hits", "rrf", "res"], flows: ["r1", "r2"], t: "Pointers out", d: "The result is ids, heading paths, snippets, scores and kinds; never section bodies. An empty result carries a hint: try grep for exact codes, drop the in= filter, or use fewer words." },
+    { on: ["s1", "s2", "s3", "hits"], flows: [], t: "Snippet experiment (#1)", d: "<code>Ops(snippet=…)</code> and <code>search --snippet</code> change only the snippet; ids, order and heading paths are identical. Not part of the store format yet: it is behind a flag until measurement says whether shorter snippets make a small model read more." },
+  ],
+},
+{
+  key: "store", name: "Store", ref: "docs/store-format.md · store.py", vb: [1100, 520],
+  nodes: [
+    { id: "documents", x: 40, y: 60, w: 250, h: 186, t: "documents", l: ["doc_id      INTEGER PK", "path        TEXT UNIQUE", "title · summary", "summary_src", "sha256      TEXT", "bytes · kind", "n_sections", "ingested_at"], mono: true },
+    { id: "sections", x: 380, y: 40, w: 280, h: 186, t: "sections", l: ["id          TEXT PK  path#n", "doc_id      → documents", "ordinal     unique per doc", "heading_path · level", "kind        prose|table|code", "text        verbatim", "char_len · hash", "prev_id · next_id"], mono: true },
+    { id: "fts", x: 760, y: 40, w: 280, h: 114, t: "sections_fts  (FTS5)", l: ["id            UNINDEXED", "heading_path  normalised", "text          normalised", "unicode61 · tokenchars -_."], mono: true },
+    { id: "emb", x: 760, y: 240, w: 280, h: 96, t: "embeddings", l: ["section_id  → sections", "model · dim", "vec         float32 BLOB"], mono: true },
+    { id: "meta", x: 40, y: 320, w: 250, h: 150, t: "meta", l: ["corpus_fingerprint", "index_text", "summarizer · embed_model", "index_budget_tokens", "section_max_chars", "schema version"], mono: true },
+    { id: "cache", x: 380, y: 380, w: 280, h: 96, t: "summary_cache", l: ["sha256      TEXT PK", "model", "summary"], mono: true },
+  ],
+  flows: [
+    { id: "r1", d: "M290,110 C335,110 335,113 380,113", label: "doc_id", lx: 335, ly: 102 },
+    { id: "r2", d: "M660,85 H760", label: "id", lx: 710, ly: 77 },
+    { id: "r3", d: "M660,150 C715,150 705,288 760,288", label: "section_id", lx: 722, ly: 230, anchor: "end" },
+    { id: "r4", d: "M660,200 C720,200 720,222 660,222", label: "prev / next", lx: 728, ly: 215, anchor: "start" },
+    { id: "r5", d: "M290,160 C345,160 330,428 380,428", label: "sha256", lx: 345, ly: 340, ct: true, anchor: "start" },
+  ],
+  steps: [
+    { on: ["documents"], flows: [], t: "documents", d: "One row per file: relative path, title, summary and where it came from, the file's sha256 and its section count. The hash drives incremental ingest." },
+    { on: ["documents", "sections"], flows: ["r1"], t: "sections", d: "The unit of retrieval. The id is the path plus an ordinal, unique per document; text is stored verbatim; kind tells a reader whether it holds prose, a table part or a code block." },
+    { on: ["sections"], flows: ["r4"], t: "Linked in document order", d: "<code>prev_id</code> and <code>next_id</code> chain each document's sections. <code>neighbours</code> and <code>read(context=n)</code> walk this chain, and a table part walks back to its header." },
+    { on: ["sections", "fts"], flows: ["r2"], t: "Full-text index", d: "An FTS5 virtual table over the normalised heading path and text, keyed by section id. Snippets come from this normalised column, so they can lack a leading dash or a trailing full stop." },
+    { on: ["sections", "emb"], flows: ["r3"], t: "Optional vectors", d: "Present only when ingest ran with an embedding model. Vectors are loaded into memory on the first hybrid query." },
+    { on: ["documents", "cache"], flows: ["r5"], t: "Summary cache", d: "Keyed by document hash and model, so re-ingesting an unchanged document, or a renamed copy of one, never pays for a summary twice." },
+    { on: ["meta"], flows: [], t: "meta", d: "Key/value pairs: the built index text, the corpus fingerprint and the settings used. Every SDK reads <code>index_text</code> from here instead of rebuilding it, which is part of why results are byte-identical across languages." },
+  ],
+},
+{
+  key: "measure", name: "Measurement", ref: "contextpull.eval · ragbisect", vb: [1100, 520],
+  nodes: [
+    { id: "st", x: 20, y: 200, w: 140, h: 80, t: "store.sqlite", db: true, l: ["uv docs: 603"] },
+    { id: "ch", x: 195, y: 200, w: 160, h: 80, t: "chunks.jsonl", l: ["{id, text, source}"], mono: true },
+    { id: "gen", x: 390, y: 160, w: 180, h: 160, t: "ragbisect generate", l: ["conceptual", "exact lookup", "comparison", "aggregation · table", "cached by fingerprint"] },
+    { id: "qs", x: 605, y: 200, w: 150, h: 80, t: "questions.jsonl", l: ["q · shape · gold ids"] },
+    { id: "a1", x: 790, y: 40, w: 180, h: 80, t: "ApiLoopRetriever", l: ["direct API tool loop", "gpt-5.4-mini"] },
+    { id: "a2", x: 790, y: 140, w: 180, h: 80, t: "ClaudeCodeRetriever", l: ["claude -p + MCP"] },
+    { id: "a3", x: 790, y: 240, w: 180, h: 80, t: "built-in configs", l: ["bm25 · dense · hybrid"] },
+    { id: "sc", x: 790, y: 380, w: 180, h: 110, t: "stage scorers", l: ["recall@k  retrieval", "NDCG@k | hit  ranking", "faithfulness  judge"] },
+    { id: "rep", x: 470, y: 380, w: 280, h: 110, t: "report  (uv, recall@5)", l: ["hybrid push       0.964  69 ms", "pull, Claude Code 1.000  n=10", "pull, gpt-5.4-mini 0.615", "bm25 push         0.923   5 ms"], mono: true },
+  ],
+  flows: [
+    { id: "m1", d: "M160,240 H195", label: "export", lx: 177, ly: 230 },
+    { id: "m2", d: "M355,240 H390" },
+    { id: "m3", d: "M570,240 H605" },
+    { id: "m4a", d: "M755,240 C772,240 772,80 790,80" },
+    { id: "m4b", d: "M755,240 C772,240 772,180 790,180" },
+    { id: "m4c", d: "M755,240 C772,240 772,280 790,280" },
+    { id: "m5a", d: "M970,80 C1060,80 1060,435 970,435" },
+    { id: "m5b", d: "M970,180 C1040,180 1040,435 970,435" },
+    { id: "m5c", d: "M970,280 C1020,280 1020,435 970,435" },
+    { id: "m6", d: "M790,435 H750" },
+    { id: "loop", d: "M880,40 C880,10 90,10 90,200", label: "the adapters call the same five tools on the same store", lx: 485, ly: 24, ct: true },
+  ],
+  steps: [
+    { on: ["st", "ch"], flows: ["m1"], t: "Sections become chunks", d: "<code>contextpull export-chunks</code> writes every section as <code>{id, text, source}</code>. ragbisect then uses ContextPull's own section ids as ground truth instead of its baseline chunker." },
+    { on: ["ch", "gen"], flows: ["m2"], t: "The eval set builds itself", d: "Conceptual and exact-lookup questions are written by a model from one chunk each. Comparison pairs come from near-duplicates across documents. Aggregation and table questions are computed, so they cost nothing. Shapes a corpus cannot support are skipped and reported." },
+    { on: ["gen", "qs"], flows: ["m3"], t: "Questions with gold ids", d: "Each question carries its shape and the section ids that answer it. The uv set has 221 questions (126 conceptual, 95 exact lookup) over 603 sections. Hand-check them: if they are bad, everything downstream is worthless." },
+    { on: ["qs", "a1", "a2", "a3"], flows: ["m4a", "m4b", "m4c", "loop"], t: "Same questions, every config", d: "An adapter only has to implement <code>retrieve(query, k) → ids</code>. The pull adapters report the ids the model read, in order; built-in bm25, dense and hybrid run on the same chunks for comparison." },
+    { on: ["a1", "a2", "a3", "sc"], flows: ["m5a", "m5b", "m5c"], t: "Each stage scored separately", d: "Recall@k for retrieval, NDCG given a hit for ranking, and an LLM judge for faithfulness when the adapter can <code>generate</code>. Adapters may also report tokens, tool calls and cost through <code>stats()</code>." },
+    { on: ["sc", "rep"], flows: ["m6"], t: "A verdict, not just a number", d: "The stage furthest from its ceiling is named as the bottleneck. Hybrid push leads on recall at a fraction of the cost; a strong agent reads the right section every time; a small model often answers from snippets." },
+    { on: ["a1", "sc"], flows: ["m5a"], t: "Read versus surfaced", d: "The API loop records both the ids it read and the ids its own searches showed it. The gap between the two is what issue #1 measures: the right pointer was on screen and the model answered without reading it." },
+  ],
+},
+];
+
+// ----------------------------------------------------------------------------- render
+const $ = (id) => document.getElementById(id);
+const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const el = (tag, attrs = {}, parent) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.appendChild(n); return n; };
+
+function renderGraph(v, svg) {
+  const gFlows = el("g", {}, svg), gNodes = el("g", {}, svg);
+  v.flowEls = {}; v.nodeEls = {}; v.labelEls = {};
+  for (const f of v.flows) {
+    const p = el("path", { d: f.d, class: "flow" + (f.ct ? " ct" : "") }, gFlows);
+    v.flowEls[f.id] = p;
+    if (f.label) {
+      const t = el("text", { x: f.lx, y: f.ly, class: "fl flowlabel", "text-anchor": f.anchor || "middle" }, gFlows);
+      t.textContent = f.label; v.labelEls[f.id] = t;
+    }
+  }
+  for (const n of v.nodes) {
+    const g = el("g", { class: "node" + (n.dashed ? " dashed" : "") }, gNodes);
+    el("rect", { class: "box", x: n.x, y: n.y, width: n.w, height: n.h, rx: 2 }, g);
+    if (n.db) el("line", { class: "cap", x1: n.x, x2: n.x + n.w, y1: n.y + 6, y2: n.y + 6 }, g);
+    const t = el("text", { x: n.x + 12, y: n.y + (n.db ? 28 : 24), class: "t" }, g); t.textContent = n.t;
+    n.l.forEach((line, i) => {
+      const s = el("text", { x: n.x + 12, y: n.y + (n.db ? 50 : 46) + i * 18, class: n.mono ? "m" : "l" }, g);
+      s.textContent = line;
+    });
+    v.nodeEls[n.id] = g;
+  }
+  v.packetLayer = el("g", {}, svg);
+}
+
+function renderSeq(v, svg) {
+  const [W, H] = v.vb; const xs = {};
+  const defs = el("defs", {}, svg);
+  for (const a of v.actors) {
+    xs[a.id] = a.x;
+    el("line", { class: "life", x1: a.x, x2: a.x, y1: 64, y2: H - 16 }, svg);
+    const g = el("g", { class: "actor" }, svg);
+    el("rect", { x: a.x - 90, y: 20, width: 180, height: 40, rx: 2 }, g);
+    const t = el("text", { x: a.x, y: 45, "text-anchor": "middle" }, g); t.textContent = a.t;
+  }
+  v.msgEls = [];
+  v.msgPaths = [];
+  for (const m of v.msgs) {
+    const x1 = xs[m.f], x2 = xs[m.to], dir = Math.sign(x2 - x1);
+    const g = el("g", { class: "msg" + (m.ret ? " ret" : "") }, svg);
+    el("line", { x1, x2: x2 - dir * 8, y1: m.y, y2: m.y }, g);
+    el("path", { class: "ah", d: `M${x2},${m.y} l${-dir * 10},-5 v10 z` }, g);
+    const t = el("text", { x: (x1 + x2) / 2, y: m.y - 8, "text-anchor": "middle" }, g); t.textContent = m.l;
+    v.msgEls.push(g);
+    const p = el("path", { d: `M${x1},${m.y} H${x2}`, fill: "none", stroke: "none" }, defs);
+    v.msgPaths.push(p);
+  }
+  v.packetLayer = el("g", {}, svg);
+}
+
+let cur = null, step = 0, playing = !reduce, timer = null, raf = null;
+
+function buildView(v) {
+  const svg = el("svg", { viewBox: `0 0 ${v.vb[0]} ${v.vb[1]}`, role: "img", "aria-label": v.name + " diagram" });
+  if (v.seq) renderSeq(v, svg); else renderGraph(v, svg);
+  return svg;
+}
+
+function animatePackets(paths) {
+  cancelAnimationFrame(raf);
+  if (!cur) return;
+  cur.packetLayer.replaceChildren();
+  if (reduce || !paths.length) return;
+  const dots = paths.map((p) => ({ p, len: p.getTotalLength(), c: el("circle", { r: 5, class: "packet" }, cur.packetLayer) }));
+  const dur = 1300; let t0 = null;
+  const tick = (ts) => {
+    if (t0 === null) t0 = ts;
+    const k = ((ts - t0) % (dur + 500)) / dur;
+    for (const d of dots) {
+      const e = Math.min(k, 1); const pt = d.p.getPointAtLength(d.len * (e < .5 ? 2 * e * e : 1 - Math.pow(-2 * e + 2, 2) / 2));
+      d.c.setAttribute("cx", pt.x); d.c.setAttribute("cy", pt.y); d.c.setAttribute("opacity", k > 1 ? 0 : 1);
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  raf = requestAnimationFrame(tick);
+}
+
+function show(i) {
+  const v = cur; step = (i + v.steps.length) % v.steps.length; const s = v.steps[step];
+  if (v.seq) {
+    v.msgEls.forEach((g, j) => { g.classList.toggle("on", j === step); g.classList.toggle("done", j < step); });
+    animatePackets([v.msgPaths[step]]);
+  } else {
+    const on = new Set(s.on), fl = new Set(s.flows);
+    for (const id in v.nodeEls) v.nodeEls[id].classList.toggle("on", on.has(id));
+    for (const id in v.flowEls) { v.flowEls[id].classList.toggle("on", fl.has(id)); if (v.labelEls[id]) v.labelEls[id].classList.toggle("on", fl.has(id)); }
+    animatePackets(s.flows.map((id) => v.flowEls[id]).filter((p) => !p.classList.contains("ct")));
+  }
+  $("counter").textContent = `${v.name} · step ${String(step + 1).padStart(2, "0")} of ${String(v.steps.length).padStart(2, "0")}`;
+  $("stepTitle").textContent = s.t;
+  $("stepDesc").innerHTML = s.d;
+  $("payloadWrap").hidden = !s.p;
+  if (s.p) { $("payload").textContent = s.p; $("payloadLabel").textContent = s.pl || "payload"; }
+  [...$("steps").querySelectorAll("button")].forEach((b, j) => b.toggleAttribute("aria-current", false) || (j === step && b.setAttribute("aria-current", "step")));
+}
+
+function schedule() {
+  clearTimeout(timer);
+  $("play").textContent = playing ? "Pause" : "Play";
+  if (playing) timer = setTimeout(() => { show(step + 1); schedule(); }, cur.seq ? 2600 : 3400);
+}
+
+function openView(key) {
+  const v = VIEWS.find((x) => x.key === key) || VIEWS[0];
+  cur = v;
+  if (!v.svg) v.svg = buildView(v);
+  $("drawing").replaceChildren(v.svg);
+  $("sheetTitle").textContent = v.name.toUpperCase() + " · " + v.steps.length + " steps";
+  $("sheetRef").textContent = v.ref;
+  [...$("tabs").children].forEach((a) => a.toggleAttribute("aria-current", false) || (a.dataset.k === v.key && a.setAttribute("aria-current", "page")));
+  $("steps").replaceChildren(...v.steps.map((s, j) => {
+    const li = document.createElement("li"); const b = document.createElement("button"); b.type = "button";
+    const span = document.createElement("span"); span.textContent = s.t; b.appendChild(span);
+    b.addEventListener("click", () => { playing = false; show(j); schedule(); }); li.appendChild(b); return li;
+  }));
+  show(0); schedule();
+}
+
+$("tabs").replaceChildren(...VIEWS.map((v, i) => {
+  const a = document.createElement("a"); a.href = "#" + v.key; a.dataset.k = v.key;
+  const n = document.createElement("span"); n.textContent = String(i + 1).padStart(2, "0");
+  a.append(n, document.createTextNode(v.name)); return a;
+}));
+$("prev").addEventListener("click", () => { playing = false; show(step - 1); schedule(); });
+$("next").addEventListener("click", () => { playing = false; show(step + 1); schedule(); });
+$("play").addEventListener("click", () => { playing = !playing; if (playing) show(step + 1); schedule(); });
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest && e.target.closest("input,textarea")) return;
+  if (e.key === "ArrowRight") $("next").click();
+  if (e.key === "ArrowLeft") $("prev").click();
+});
+const route = () => openView((location.hash || "").slice(1));
+window.addEventListener("hashchange", route);
+route();
+})();
+</script>
+
+<footer><div class="wrap"><span>MIT · © 2026 Arunkumar S</span><a href="https://github.com/mi2arun/contextpull">github.com/mi2arun/contextpull</a><a href="https://pypi.org/project/contextpull/">PyPI</a><a href="https://www.npmjs.com/package/contextpull">npm</a><a href="https://github.com/mi2arun/ragbisect">ragbisect</a></div></footer>
+</body></html>

@@ -22,7 +22,7 @@ FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="s
 
 def chrome(title: str, body: str, active: str, depth: int = 0, extra_head: str = "", description: str = "") -> str:
     rel = "../" * depth
-    links = [("index.html", "ContextPull", "home"), ("demo.html", "Demo", "demo"), ("docs/index.html", "Docs", "docs"), ("blog/index.html", "Blog", "blog"), ("ragbisect.html", "ragbisect", "ragbisect")]
+    links = [("index.html", "ContextPull", "home"), ("demo.html", "Demo", "demo"), ("architecture.html", "Architecture", "architecture"), ("docs/index.html", "Docs", "docs"), ("blog/index.html", "Blog", "blog"), ("ragbisect.html", "ragbisect", "ragbisect")]
     nav = "".join(f'<a href="{rel}{h}"{" class=\"active\"" if k == active else ""}>{t}</a>' for h, t, k in links)
     nav += '<a href="https://github.com/mi2arun/contextpull">GitHub</a>'
     return f"""<!doctype html>
@@ -134,6 +134,12 @@ def build_demo() -> None:
     (OUT / "demo.html").write_text(chrome("ContextPull demo — push vs pull", body, "demo", description="Watch one comparison question go through classic push RAG and ContextPull's pull loop side by side."))
 
 
+def build_architecture() -> None:
+    body = (SRC / "architecture-body.html").read_text()
+    (OUT / "architecture.html").write_text(chrome("ContextPull architecture", body, "architecture",
+                                           description="Animated, step-by-step architecture of ContextPull: system layers, ingest, an MCP query walkthrough, search internals, the SQLite store and the ragbisect measurement loop."))
+
+
 def build_blog() -> None:
     (OUT / "blog").mkdir(parents=True, exist_ok=True)
     posts = sorted((SRC / "blog").glob("*.md"), reverse=True)
@@ -162,6 +168,7 @@ def main() -> None:
     build_index()
     build_ragbisect()
     build_demo()
+    build_architecture()
     build_blog()
     n = len(list(OUT.rglob("*.html")))
     print(f"built {n} pages into {OUT.relative_to(ROOT)}/")
