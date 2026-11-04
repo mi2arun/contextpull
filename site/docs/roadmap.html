@@ -54,19 +54,47 @@
 <li>Published benchmark across two or more corpora and all five question shapes, including cases where pull loses. <strong>Partly</strong>: ragbisect now generates all five shapes (comparison needs a model call per pair; aggregation and table are computed). The <code>uv</code> docs support only 5 structured questions (all table); the pydantic docs were added as the second corpus (10 unambiguous table questions, search 1.000 vs bm25 0.900; migration guide available for comparison once credits exist). Model-dependent shapes and the agentic rows on the second corpus need API credits.</li>
 </ul>
 <p><strong>Acceptance.</strong> A second corpus with tables and versioned documents supports all five shapes in ragbisect. The write-up names at least one shape or corpus where hybrid push is the better choice and says why.</p>
-<h2 id="next-design-items-from-measurement">Next design items, from measurement</h2>
+<h2 id="backlog-tracked-on-github-updated-2026-11-04">Backlog, tracked on GitHub · updated 2026-11-04</h2>
+<p>Every item below is an issue. Order within a group is rough priority.</p>
+<h3 id="first-batch-milestone-week-of-2026-11-09">First batch · milestone "Week of 2026-11-09"</h3>
+<p>Make the measurements trustworthy first, then the clearest retrieval gain.</p>
 <ul>
-<li><strong>Snippet size in <code>search</code>.</strong> The model's own searches surfaced the gold section on 88% of questions but it read it on 62%; a stricter prompt changed nothing. Candidates: shorter snippets, or heading path only. A store-format bump and a conformance update; measure with the surfaced-versus-read gap.</li>
-<li><strong>Definition above usage.</strong> bm25 ranks short mentions of an identifier above the reference that defines it (WR-2205, UV_CACHE_DIR). Candidate: a title/summary column in the FTS table, or a small boost for sections whose heading contains the term.</li>
-<li><strong>Trigram grep index</strong> if real corpora make the substring scan too slow at scale.</li>
-<li><strong>ragbisect identifier families without digits</strong> (pydantic's error type names), and answer-correctness judging against the eval set's reference answers.</li>
+<li><a href="https://github.com/mi2arun/ragbisect/issues/2">ragbisect #2</a> LLM wrapper does not retry dropped connections.</li>
+<li><a href="https://github.com/mi2arun/ragbisect/issues/3">ragbisect #3</a> Faithfulness judges against every retrieved id, not what the model used.</li>
+<li><a href="https://github.com/mi2arun/contextpull/issues/6">#6</a> Eval cache key ignores the index and the system prompt.</li>
+<li><a href="https://github.com/mi2arun/contextpull/issues/5">#5</a> Write up the snippet experiment in testing.md, then decide <a href="https://github.com/mi2arun/contextpull/issues/1">#1</a>. Built 2026-11-04 behind <code>--snippet</code>; first result: shorter snippets do not raise read recall, heading-only snippets improve faithfulness and cut tokens ~12% on a 60-question sample.</li>
+<li><a href="https://github.com/mi2arun/contextpull/issues/2">#2</a> Rank a definition above its usages (WR-2205, UV_CACHE_DIR).</li>
 </ul>
-<h2 id="later-only-if-m1m4-land-and-people-use-it">Later, only if M1–M4 land and people use it</h2>
+<h3 id="retrieval">Retrieval</h3>
 <ul>
-<li>Reranking inside <code>search</code>.</li>
-<li>Watch mode: re-ingest on file change.</li>
-<li>Per-section access rules for the shared deployment.</li>
-<li>Java/Kotlin, C# and Rust readers as community SDKs that pass the conformance suite.</li>
+<li><a href="https://github.com/mi2arun/contextpull/issues/8">#8</a> Close the gap between <code>search(mode=hybrid)</code> (0.946) and ragbisect's hybrid (0.964).</li>
+<li><a href="https://github.com/mi2arun/contextpull/issues/7">#7</a> Optional reranking inside <code>search</code>.</li>
+<li><a href="https://github.com/mi2arun/contextpull/issues/9">#9</a> Trigram index for grep, if the scale run says the substring scan is too slow.</li>
+</ul>
+<h3 id="ingest-and-formats">Ingest and formats</h3>
+<ul>
+<li><a href="https://github.com/mi2arun/contextpull/issues/4">#4</a> PDF page numbers and table detection.</li>
+<li><a href="https://github.com/mi2arun/contextpull/issues/12">#12</a> Sheet and slide locations in heading paths for Office files.</li>
+<li><a href="https://github.com/mi2arun/contextpull/issues/11">#11</a> HTML, reStructuredText, AsciiDoc, CSV, ipynb.</li>
+<li><a href="https://github.com/mi2arun/contextpull/issues/10">#10</a> Watch mode: re-ingest on file change.</li>
+</ul>
+<h3 id="deployment-and-sdks">Deployment and SDKs</h3>
+<ul>
+<li><a href="https://github.com/mi2arun/contextpull/issues/13">#13</a> Per-section access rules for the shared deployment.</li>
+<li><a href="https://github.com/mi2arun/contextpull/issues/16">#16</a> Container image for the shared read-only server.</li>
+<li><a href="https://github.com/mi2arun/contextpull/issues/17">#17</a> Several corpora behind one server.</li>
+<li><a href="https://github.com/mi2arun/contextpull/issues/3">#3</a> Rust reader; <a href="https://github.com/mi2arun/contextpull/issues/14">#14</a> Java/Kotlin and C# readers. Community SDKs, done when the conformance suites pass.</li>
+<li><a href="https://github.com/mi2arun/contextpull/issues/15">#15</a> Ingest in TypeScript and Go.</li>
+</ul>
+<h3 id="measurement-and-ragbisect">Measurement and ragbisect</h3>
+<ul>
+<li><a href="https://github.com/mi2arun/contextpull/issues/18">#18</a> Finish the M4 benchmark: all five shapes on two corpora, including where push wins (needs API credits).</li>
+<li><a href="https://github.com/mi2arun/ragbisect/issues/4">ragbisect #4</a> M5: ablation across candidate configs with a recommendation.</li>
+<li><a href="https://github.com/mi2arun/ragbisect/issues/1">ragbisect #1</a> Identifier families without digits (aggregation shape).</li>
+<li><a href="https://github.com/mi2arun/ragbisect/issues/5">ragbisect #5</a> Judge answer correctness against reference answers.</li>
+<li><a href="https://github.com/mi2arun/ragbisect/issues/6">ragbisect #6</a> Full-context mode for small corpora.</li>
+<li><a href="https://github.com/mi2arun/ragbisect/issues/7">ragbisect #7</a> HTML report.</li>
+<li><a href="https://github.com/mi2arun/ragbisect/issues/8">ragbisect #8</a> Document PDF and Office corpora through pre-chunked JSONL.</li>
 </ul></article></div>
 <footer><div class="wrap"><span>MIT · © 2026 Arunkumar S</span><a href="https://github.com/mi2arun/contextpull">github.com/mi2arun/contextpull</a><a href="https://pypi.org/project/contextpull/">PyPI</a><a href="https://www.npmjs.com/package/contextpull">npm</a><a href="https://github.com/mi2arun/ragbisect">ragbisect</a></div></footer>
 </body></html>

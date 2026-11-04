@@ -58,16 +58,47 @@ Nine MCP tests pass over in-memory streams and a real stdio subprocess, includin
 
 **Acceptance.** A second corpus with tables and versioned documents supports all five shapes in ragbisect. The write-up names at least one shape or corpus where hybrid push is the better choice and says why.
 
-## Next design items, from measurement
+## Backlog, tracked on GitHub · updated 2026-11-04
 
-- **Snippet size in `search`.** The model's own searches surfaced the gold section on 88% of questions but it read it on 62%; a stricter prompt changed nothing. Candidates: shorter snippets, or heading path only. A store-format bump and a conformance update; measure with the surfaced-versus-read gap.
-- **Definition above usage.** bm25 ranks short mentions of an identifier above the reference that defines it (WR-2205, UV_CACHE_DIR). Candidate: a title/summary column in the FTS table, or a small boost for sections whose heading contains the term.
-- **Trigram grep index** if real corpora make the substring scan too slow at scale.
-- **ragbisect identifier families without digits** (pydantic's error type names), and answer-correctness judging against the eval set's reference answers.
+Every item below is an issue. Order within a group is rough priority.
 
-## Later, only if M1–M4 land and people use it
+### First batch · milestone "Week of 2026-11-09"
 
-- Reranking inside `search`.
-- Watch mode: re-ingest on file change.
-- Per-section access rules for the shared deployment.
-- Java/Kotlin, C# and Rust readers as community SDKs that pass the conformance suite.
+Make the measurements trustworthy first, then the clearest retrieval gain.
+
+- [ragbisect #2](https://github.com/mi2arun/ragbisect/issues/2) LLM wrapper does not retry dropped connections.
+- [ragbisect #3](https://github.com/mi2arun/ragbisect/issues/3) Faithfulness judges against every retrieved id, not what the model used.
+- [#6](https://github.com/mi2arun/contextpull/issues/6) Eval cache key ignores the index and the system prompt.
+- [#5](https://github.com/mi2arun/contextpull/issues/5) Write up the snippet experiment in testing.md, then decide [#1](https://github.com/mi2arun/contextpull/issues/1). Built 2026-11-04 behind `--snippet`; first result: shorter snippets do not raise read recall, heading-only snippets improve faithfulness and cut tokens ~12% on a 60-question sample.
+- [#2](https://github.com/mi2arun/contextpull/issues/2) Rank a definition above its usages (WR-2205, UV_CACHE_DIR).
+
+### Retrieval
+
+- [#8](https://github.com/mi2arun/contextpull/issues/8) Close the gap between `search(mode=hybrid)` (0.946) and ragbisect's hybrid (0.964).
+- [#7](https://github.com/mi2arun/contextpull/issues/7) Optional reranking inside `search`.
+- [#9](https://github.com/mi2arun/contextpull/issues/9) Trigram index for grep, if the scale run says the substring scan is too slow.
+
+### Ingest and formats
+
+- [#4](https://github.com/mi2arun/contextpull/issues/4) PDF page numbers and table detection.
+- [#12](https://github.com/mi2arun/contextpull/issues/12) Sheet and slide locations in heading paths for Office files.
+- [#11](https://github.com/mi2arun/contextpull/issues/11) HTML, reStructuredText, AsciiDoc, CSV, ipynb.
+- [#10](https://github.com/mi2arun/contextpull/issues/10) Watch mode: re-ingest on file change.
+
+### Deployment and SDKs
+
+- [#13](https://github.com/mi2arun/contextpull/issues/13) Per-section access rules for the shared deployment.
+- [#16](https://github.com/mi2arun/contextpull/issues/16) Container image for the shared read-only server.
+- [#17](https://github.com/mi2arun/contextpull/issues/17) Several corpora behind one server.
+- [#3](https://github.com/mi2arun/contextpull/issues/3) Rust reader; [#14](https://github.com/mi2arun/contextpull/issues/14) Java/Kotlin and C# readers. Community SDKs, done when the conformance suites pass.
+- [#15](https://github.com/mi2arun/contextpull/issues/15) Ingest in TypeScript and Go.
+
+### Measurement and ragbisect
+
+- [#18](https://github.com/mi2arun/contextpull/issues/18) Finish the M4 benchmark: all five shapes on two corpora, including where push wins (needs API credits).
+- [ragbisect #4](https://github.com/mi2arun/ragbisect/issues/4) M5: ablation across candidate configs with a recommendation.
+- [ragbisect #1](https://github.com/mi2arun/ragbisect/issues/1) Identifier families without digits (aggregation shape).
+- [ragbisect #5](https://github.com/mi2arun/ragbisect/issues/5) Judge answer correctness against reference answers.
+- [ragbisect #6](https://github.com/mi2arun/ragbisect/issues/6) Full-context mode for small corpora.
+- [ragbisect #7](https://github.com/mi2arun/ragbisect/issues/7) HTML report.
+- [ragbisect #8](https://github.com/mi2arun/ragbisect/issues/8) Document PDF and Office corpora through pre-chunked JSONL.
