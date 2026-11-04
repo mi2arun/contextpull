@@ -131,11 +131,21 @@ def _glob_clause(paths: list[str] | None) -> tuple[str, list[str]]:
     return " AND (" + " OR ".join(parts) + ")", args
 
 
+# Search snippet settings (experiment, issue #1): FTS5 snippet token count, or None for
+# heading path only. "default" is the store-format behaviour; the others are not yet
+# part of the format and exist to measure whether snippets get answered from instead of read.
+SNIPPET_TOKENS = {"default": 20, "short": 8, "none": None}
+
+
 class Ops:
-    def __init__(self, store: Store, embed_fn=None):
+    def __init__(self, store: Store, embed_fn=None, snippet: str = "default"):
         """``embed_fn(model, texts) -> vectors`` is used for hybrid search; defaults to
         the OpenAI-compatible endpoint in ``contextpull.embed``. Vectors are loaded
-        into memory on the first hybrid query."""
+        into memory on the first hybrid query. ``snippet`` is one of ``SNIPPET_TOKENS``."""
+        if snippet not in SNIPPET_TOKENS:
+            raise ValueError(f"snippet must be one of {sorted(SNIPPET_TOKENS)}, not {snippet!r}")
+        self.snippet = snippet
+        self._snip_tokens = SNIPPET_TOKENS[snippet]
         self.store = store
         self.conn = store.conn
         self._embed_fn = embed_fn
@@ -180,12 +190,13 @@ class Ops:
             queries.append(_fts_string(" ".join(toks)))          # exact phrase
             queries.append(" AND ".join(_fts_string(t) for t in toks))  # all words
         queries.append(" OR ".join(_fts_string(t) for t in toks))       # any word
+        snip_sql = f"snippet(sections_fts, 2, '**', '**', '…', {self._snip_tokens})" if self._snip_tokens else "''"
         for q in queries:
             if len(hits) >= limit:
                 break
             rows = self.conn.execute(
                 f"""SELECT f.id, d.path, s.heading_path, s.kind,
-                           snippet(sections_fts, 2, '**', '**', '…', 20) AS snip,
+                           {snip_sql} AS snip,
                            bm25(sections_fts, 0.0, 2.0, 1.0) AS rank
                     FROM sections_fts f
                     JOIN sections s ON s.id = f.id
@@ -235,9 +246,17 @@ class Ops:
                 out.append(Hit(h.id, h.doc, h.heading_path, h.snippet, round(sc * 100, 2), h.kind))
             else:
                 r = self._get(sid)
-                snippet = " ".join(r["text"].split())[:160] + "…"
+                snippet = self._lead_snippet(r["text"])
                 out.append(Hit(sid, r["path"], r["heading_path"], snippet, round(sc * 100, 2), r["kind"]))
         return out
+
+    def _lead_snippet(self, text: str) -> str:
+        """Snippet for a dense-only hit, which has no FTS match to centre on."""
+        if self._snip_tokens is None:
+            return ""
+        if self.snippet == "default":
+            return " ".join(text.split())[:160] + "…"
+        return " ".join(text.split()[: self._snip_tokens]) + "…"
 
     # ----------------------------------------------------------------- read
     def _row_to_section(self, r: sqlite3.Row, context: bool = False) -> Section:

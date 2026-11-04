@@ -63,16 +63,18 @@ class ApiLoopRetriever:
         timeout: float = 120.0,
         strict: bool = False,
         count_surfaced: bool = False,
+        snippet: str = "default",
     ):
         """``strict`` adds rules forbidding answers from snippets. ``count_surfaced``
         makes ``retrieve`` return ids read first, then ids merely seen in search or
         grep results, which measures what the model was shown rather than what it
-        chose to read."""
+        chose to read. ``snippet`` sets search snippet length (see ``Ops``)."""
         self.strict = strict
         self.count_surfaced = count_surfaced
         # ragbisect calls retrieve() from worker threads; one connection, serialised by _sql_lock.
         self.store = Store.open(store_path or os.environ.get("CONTEXTPULL_STORE", ".contextpull/store.sqlite"), check_same_thread=False)
-        self.ops = Ops(self.store)
+        self.snippet = snippet
+        self.ops = Ops(self.store, snippet=snippet)
         self.provider, self.model = parse_model(model)
         self.max_turns = max_turns
         self.timeout = timeout
@@ -111,6 +113,7 @@ class ApiLoopRetriever:
             "model": f"{self.provider}:{self.model}",
             "strict": self.strict,
             "count_surfaced": self.count_surfaced,
+            "snippet": self.snippet,
         }
         price = PRICES.get(self.model)
         if price:
@@ -123,7 +126,8 @@ class ApiLoopRetriever:
             if query in self.records:
                 return self.records[query]
         # Key schema version 2: records now carry surfaced_ids. Bump when the record shape changes.
-        key = self.cache.key("api_loop", 3, self.provider, self.model, self.max_turns, self.fingerprint, query, self.strict)
+        key = self.cache.key("api_loop", 3, self.provider, self.model, self.max_turns, self.fingerprint, query, self.strict,
+                             *(() if self.snippet == "default" else (self.snippet,)))
         cached = self.cache.get(key)
         if cached:
             rec = LoopRecord(**cached)

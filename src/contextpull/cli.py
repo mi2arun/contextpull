@@ -92,7 +92,7 @@ def cmd_ingest(a: argparse.Namespace) -> int:
 def _with_ops(a: argparse.Namespace, fn) -> int:
     try:
         with Store.open(a.store, readonly=True) as store:
-            return fn(Ops(store))
+            return fn(Ops(store, snippet=getattr(a, "snippet", "default")))
     except StoreError as e:
         _eprint(f"error: {e}")
         return 1
@@ -272,6 +272,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--in", dest="in_", action="append", metavar="PATH_OR_GLOB")
     g.add_argument("--limit", type=int, default=10)
     g.add_argument("--mode", choices=["lexical", "hybrid"], default="lexical")
+    g.add_argument("--snippet", choices=["default", "short", "none"], default="default", help="snippet length: 20 tokens (default), 8, or none (heading path only); experimental")
     _json_arg(g)
     g.set_defaults(func=cmd_search)
 

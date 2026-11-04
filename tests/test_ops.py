@@ -119,3 +119,17 @@ def test_tools_dispatch_and_schemas(store):
     assert openai_tools()[1]["function"]["parameters"]["required"] == ["query"]
     with pytest.raises(KeyError):
         call(ops, "nope", {})
+
+
+def test_snippet_setting_changes_only_the_snippet(store):
+    q = "refund window"
+    base = Ops(store).search(q).hits
+    short = Ops(store, snippet="short").search(q).hits
+    none = Ops(store, snippet="none").search(q).hits
+    assert [h.id for h in base] == [h.id for h in short] == [h.id for h in none]
+    assert [h.heading_path for h in base] == [h.heading_path for h in none]
+    assert all(len(s.snippet.split()) <= len(b.snippet.split()) for s, b in zip(short, base))
+    assert any(len(s.snippet.split()) < len(b.snippet.split()) for s, b in zip(short, base))
+    assert all(h.snippet == "" for h in none)
+    with pytest.raises(ValueError):
+        Ops(store, snippet="tiny")
