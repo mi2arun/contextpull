@@ -81,6 +81,8 @@ class ApiLoopRetriever:
         self.cache = RunCache(cache_path)
         self.fingerprint = self.store.meta_get("corpus_fingerprint")
         self.system = PREAMBLE + (self.store.meta_get("index_text") or "")
+        # The corpus fingerprint excludes summaries. Hash the shared prompt and tools once per adapter.
+        self._prompt_key = RunCache.key(self.system, self._suffix(), TOOLS)
         self.records: dict[str, LoopRecord] = {}
         self._lock = threading.Lock()
         self._sql_lock = threading.Lock()  # one sqlite connection shared across worker threads
@@ -125,9 +127,8 @@ class ApiLoopRetriever:
         with self._lock:
             if query in self.records:
                 return self.records[query]
-        # Key schema version 2: records now carry surfaced_ids. Bump when the record shape changes.
-        key = self.cache.key("api_loop", 3, self.provider, self.model, self.max_turns, self.fingerprint, query, self.strict,
-                             *(() if self.snippet == "default" else (self.snippet,)))
+        key = self.cache.key("api_loop", 4, self.provider, self.model, self.max_turns, self.fingerprint,
+                             self._prompt_key, query, self.strict, self.snippet)
         cached = self.cache.get(key)
         if cached:
             rec = LoopRecord(**cached)
