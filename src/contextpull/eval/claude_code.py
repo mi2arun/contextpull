@@ -19,7 +19,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..index import PREAMBLE
 from ..store import Store
+from ..tools import TOOLS
 from ._cache import RunCache
 
 SUFFIX = " Use the contextpull tools to find the answer in the corpus and cite section ids like [path.md#3]."
@@ -58,6 +60,8 @@ class ClaudeCodeRetriever:
         self.store_path = str(Path(store_path or os.environ.get("CONTEXTPULL_STORE", ".contextpull/store.sqlite")).resolve())
         with Store.open(self.store_path) as s:
             self.fingerprint = s.meta_get("corpus_fingerprint")
+            # Include the MCP instructions and tools without importing the optional MCP server.
+            self._prompt_key = RunCache.key(PREAMBLE, s.meta_get("index_text"), SUFFIX, TOOLS)
         self.max_turns = max_turns
         self.model = model
         self.timeout = timeout
@@ -104,7 +108,7 @@ class ClaudeCodeRetriever:
         with self._lock:
             if query in self.records:
                 return self.records[query]
-        key = self.cache.key("claude_code", self.model, self.max_turns, self.fingerprint, query)
+        key = self.cache.key("claude_code", 2, self.model, self.max_turns, self.fingerprint, self._prompt_key, query)
         cached = self.cache.get(key)
         rec = CCRecord(**cached) if cached else self._invoke(query)
         if not cached and not rec.error:

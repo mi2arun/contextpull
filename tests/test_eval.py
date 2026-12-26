@@ -47,6 +47,41 @@ def test_api_loop_reads_ids_in_order_and_caches(fixture_store, tmp_path, monkeyp
     assert r2.stats()["tool_calls"] == 3
 
 
+@pytest.mark.parametrize("adapter", [ApiLoopRetriever, ClaudeCodeRetriever])
+def test_eval_cache_tracks_index_and_tools(adapter, tmp_path, monkeypatch):
+    from contextpull.eval.api_loop import LoopRecord
+    from contextpull.eval.claude_code import CCRecord
+    from contextpull.ingest import ingest
+    from contextpull.tools import TOOLS
+
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "policy.md").write_text("# Refunds\n\nThe refund window is 14 days.\n")
+    store = tmp_path / "store.sqlite"
+    before = ingest(corpus, store)
+    answers = iter(["original", "new summary", "new tools"])
+    if adapter is ApiLoopRetriever:
+        monkeypatch.setattr(adapter, "_loop", lambda self, query: LoopRecord(answer=next(answers)))
+    else:
+        import subprocess
+
+        # The interpreter check needn't start a subprocess or require the MCP extra here.
+        monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+        monkeypatch.setattr(adapter, "_invoke", lambda self, query: CCRecord(answer=next(answers)))
+
+    def run():
+        # A fresh instance exercises the SQLite cache, not the in-memory records.
+        return adapter(str(store), cache_path=str(tmp_path / "cache.sqlite")).generate("q", [])
+
+    assert run() == "original"
+    after = ingest(corpus, store, summarizer=lambda *_: "Updated summary", summarizer_name="fake")
+    assert after.corpus_fingerprint == before.corpus_fingerprint
+    assert run() == "new summary"
+    assert run() == "new summary"  # unchanged prompt: replay, not another call
+    monkeypatch.setitem(TOOLS[0], "description", "Updated tool description")
+    assert run() == "new tools"
+
+
 def test_api_loop_survives_bad_tool_args_and_max_turns(fixture_store, tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "x")
     bad = {"role": "assistant", "content": None, "tool_calls": [{"id": "c", "type": "function", "function": {"name": "read", "arguments": "{not json"}}]}
